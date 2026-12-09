@@ -16,7 +16,10 @@ clap = { version = "4.6", default-features = true, features = [
   "string",
 ] }
 crossterm = { version = "0.29", default-features = false, features = ["events"] }
-fuzzy-matcher = { version = "0.3", default-features = false }
+nucleo-matcher = { version = "0.3", default-features = false, features = [
+  "unicode-casefold",
+  "unicode-normalization",
+] }
 ratatui = { version = "0.30", default-features = false, features = ["crossterm"] }
 rusqlite = { version = "0.43", default-features = true, features = ["bundled"] }
 thiserror = { version = "2.0", default-features = false }

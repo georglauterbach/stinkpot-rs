@@ -2,6 +2,7 @@
 ignoreWords:
   - atuin
   - autoincrement
+  - casefold
   - codegen
   - histfile
   - histtimeformat
@@ -11,6 +12,7 @@ ignoreWords:
   - upserted
 
   - crossterm
+  - nucleo
   - ratatui
   - rusqlite
   - stinkpot

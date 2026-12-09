@@ -8,6 +8,9 @@ All notable changes to this project will be documented in this file. The format 
 >
 > Changes listed in this section have not been published yet!
 
+- **Updated**
+  - replaced archived `fuzzy-matcher` with `nucleo-matcher`
+
 ## [0.1.4](https://github.com/georglauterbach/evergruv/releases/tag/0.1.4)
 
 - **Fixed**

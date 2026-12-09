@@ -9,7 +9,7 @@ use ::std::{
 
 use ::clap::Parser as _;
 use ::crossterm::{event, terminal};
-use ::fuzzy_matcher::{FuzzyMatcher as _, skim};
+use ::nucleo_matcher::{Matcher, Utf32Str, pattern};
 use ::ratatui::{backend, layout, style, text, widgets};
 
 /// Bash init snippet printed by `stinkpot init`
@@ -410,7 +410,7 @@ struct SearchApp {
     /// Accepted command, if any
     selected: Option<String>,
     /// Fuzzy matcher instance.
-    matcher: skim::SkimMatcherV2,
+    matcher: Matcher,
 }
 
 impl SearchApp {
@@ -424,7 +424,7 @@ impl SearchApp {
             filtered: Vec::new(),
             list_state: widgets::ListState::default(),
             selected: None,
-            matcher: skim::SkimMatcherV2::default().ignore_case(),
+            matcher: Matcher::new(::nucleo_matcher::Config::DEFAULT),
         };
         app.filter();
         app
@@ -436,11 +436,22 @@ impl SearchApp {
         if q.is_empty() {
             self.filtered = (0..self.all.len()).collect();
         } else {
-            let mut scored: Vec<(i64, usize)> = self
+            let pattern = pattern::Pattern::new(
+                q,
+                pattern::CaseMatching::Ignore,
+                pattern::Normalization::Smart,
+                pattern::AtomKind::Fuzzy,
+            );
+            let mut buffer = Vec::new();
+            let mut scored: Vec<(u32, usize)> = self
                 .all
                 .iter()
                 .enumerate()
-                .filter_map(|(i, c)| self.matcher.fuzzy_match(&c.cmd, q).map(|s| (s, i)))
+                .filter_map(|(i, c)| {
+                    pattern
+                        .score(Utf32Str::new(&c.cmd, &mut buffer), &mut self.matcher)
+                        .map(|s| (s, i))
+                })
                 .collect();
             scored.sort_by_key(|b| Reverse(b.0));
             self.filtered = scored.into_iter().map(|(_, i)| i).collect();
@@ -883,6 +894,13 @@ mod tests {
         );
         app.accept();
         assert!(app.selected.as_deref().is_some_and(|s| s.contains("git")));
+    }
+
+    #[test]
+    fn search_app_ignores_case() {
+        let mut filtered = SearchApp::new(sample_candidates(), "GIT".into()).filtered;
+        filtered.sort_unstable();
+        assert_eq!(filtered, [0, 2]);
     }
 
     #[test]
