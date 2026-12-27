@@ -6,10 +6,15 @@ ignoreWords:
   - binutils
   - casefold
   - codegen
+  - dups
   - edwinhuish
   - epochseconds
+  - erasedups
   - histfile
   - histtimeformat
+  - ignoreboth
+  - ignoredups
+  - ignorespace
   - oppi
   - oppiliappan
   - softprops
