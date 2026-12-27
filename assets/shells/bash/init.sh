@@ -5,14 +5,21 @@
 export STINKPOT_SESSION="${$}-${EPOCHSECONDS}"
 
 __stinkpot_record() {
-  local ENTRY EXIT=${?}
+  local ENTRY NUMBER='\#' EXIT=${?}
   ENTRY=$(HISTTIMEFORMAT='%s ' history 1)
-  # The history entry does not change when the prompt returns without a new command (e.g., on
-  # an empty line). The first prompt only sees commands of previous sessions.
-  if [[ -v __STINKPOT_LAST_ENTRY && ${ENTRY} != "${__STINKPOT_LAST_ENTRY}" ]] \
+  # Bash increases the command number for every command, but not for an empty line. The first
+  # prompt only sees commands of previous sessions.
+  NUMBER=${NUMBER@P}
+  # If the history entry did not change either, Bash dropped the command: `*dups` drops a
+  # repeated command, which we record; `ignorespace` drops a hidden command, which we skip.
+  # shortcut: with `ignoreboth`, both look the same, so a hidden command counts as a re-run of
+  # the previous one; upgrade when Bash exposes the last command line
+  if [[ -v __STINKPOT_LAST_NUMBER && ${NUMBER} != "${__STINKPOT_LAST_NUMBER}" ]] \
+    && [[ ${ENTRY} != "${__STINKPOT_LAST_ENTRY}" || ${HISTCONTROL} == *@(dups|ignoreboth)* ]] \
     && [[ ${ENTRY} =~ ^[[:space:]]*[0-9]+\*?[[:space:]]+[0-9]+[[:space:]]+(.+)$ ]]; then
     stinkpot add --exit "${EXIT}" -- "${BASH_REMATCH[1]}"
   fi
+  __STINKPOT_LAST_NUMBER=${NUMBER}
   __STINKPOT_LAST_ENTRY=${ENTRY}
   # Preserve the user command's status for later PROMPT_COMMAND entries (e.g. Starship)
   return "${EXIT}"
