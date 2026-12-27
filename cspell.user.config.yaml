@@ -1,15 +1,21 @@
 ---
 ignoreWords:
+  - akshay
   - atuin
   - autoincrement
+  - binutils
   - casefold
   - codegen
+  - edwinhuish
   - histfile
   - histtimeformat
   - oppi
+  - oppiliappan
   - softprops
   - trixie
   - upserted
+  - vadimcn
+  - zizmor
 
   - crossterm
   - nucleo
