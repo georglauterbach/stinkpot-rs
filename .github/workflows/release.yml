@@ -3,9 +3,7 @@ name: Release
 run-name: Release
 
 on: # yamllint disable-line rule:truthy
-  workflow_dispatch:
   push:
-    paths: [ src/**, .github/** ]
     tags: [ v*.*.* ]
 
 concurrency:
@@ -59,7 +57,7 @@ jobs:
           cargo build --release
 
           mkdir -p target/.artifacts
-          mv "target/${{ matrix.target }}/release/stinkpot-rs" \
+          mv "target/${{ matrix.target }}/release/stinkpot" \
             "target/.artifacts/stinkpot-${{ matrix.target }}"
 
       - name: Upload Artifact

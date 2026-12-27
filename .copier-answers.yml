@@ -9,7 +9,8 @@ git_ecosystem_username: georglauterbach
 lang_container_enabled: false
 lang_python_enabled: false
 lang_rust_enabled: true
-lang_shell_enabled: false
+lang_shell_enabled: true
+lang_shell_type: bash
 project_changelog_enabled: true
 project_copyright_holder: Georg Lauterbach
 project_description: '`stinkpot-rs` is a sqlite-backed shell-history searcher. It

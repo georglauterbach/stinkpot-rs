@@ -3,7 +3,7 @@
 use ::std::{
     cmp::Reverse,
     env, fs,
-    io::{self, BufRead as _, Write as _},
+    io::{self, Write as _},
     path, time,
 };
 
@@ -27,6 +27,7 @@ fn main() -> std::process::ExitCode {
 /// Parsed CLI arguments for `stinkpot`.
 #[derive(Debug, ::clap::Parser)]
 #[clap(
+    name = "stinkpot",
     author = ::clap::crate_authors!(),
     version = ::clap::crate_version!(),
     propagate_version = true,
@@ -128,37 +129,21 @@ impl Command {
         let cwd = cwd.to_string_lossy();
         let session = env::var("STINKPOT_SESSION").unwrap_or_default();
 
-        // re-run of the same command bumps its timestamp
-        let database_path = Database::path()?;
-        Database::open_connection(database_path)?
-            .execute(
-                "insert into history(cmd, cwd, exit, ts, session) values(?1, ?2, ?3, ?4, ?5)
-on conflict(cmd) do update set
-cwd     = excluded.cwd,
-exit    = excluded.exit,
-ts      = excluded.ts,
-session = excluded.session",
-                rusqlite::params![command, cwd, exit, Time::now_unix(), session],
-            )
-            .map(|_| ())
-            .map_err(Into::into)
+        let connection = Database::open_connection(Database::path()?)?;
+        Database::record(
+            &connection,
+            &command,
+            &cwd,
+            exit,
+            Time::now_unix(),
+            &session,
+        )
     }
 
     /// Prints the `count` most recent history rows
     fn list(count: u32) -> Result<()> {
-        let database_connection = Database::open_connection(Database::path()?)?;
-        let mut statement = database_connection
-            .prepare("select ts, exit, cmd from history order by id desc limit ?1")?;
-        let rows = statement.query_map([count], |row| {
-            Ok((
-                row.get::<_, Option<i64>>(0)?.unwrap_or(0),
-                row.get::<_, Option<i32>>(1)?.unwrap_or(0),
-                row.get::<_, String>(2)?,
-            ))
-        })?;
-
-        for row in rows {
-            let (ts, exit, cmd) = row?;
+        let connection = Database::open_connection(Database::path()?)?;
+        for (ts, exit, cmd) in Database::load_recent(&connection, count)? {
             let formatted = Time::format_utc(ts);
             println!("{formatted:>16}  ({exit})  {cmd}");
         }
@@ -181,41 +166,16 @@ session = excluded.session",
             |p| Ok(p.to_owned()),
         )?;
 
-        let history_file = fs::File::open(&history_file_path)?;
-        let connection = Database::open_connection(Database::path()?)?;
-        let transaction = connection.unchecked_transaction()?;
+        // shell history may contain arbitrary bytes, which must not abort the import
+        let content = fs::read(&history_file_path)?;
+        let content = String::from_utf8_lossy(&content);
+        let entries = parse_bash_history(&content, Time::now_unix());
 
-        let mut statement = transaction.prepare("insert into history(cmd, cwd, exit, ts, session) values(?1, ?2, ?3, ?4, ?5) on conflict(cmd) do update set ts = max(ts, excluded.ts)")?;
-
-        let history_file_reader = io::BufReader::new(history_file);
-        let mut timestamp = Time::now_unix();
-        let mut last = String::new();
-        let mut shell_commands_count: u32 = 0;
-
-        for line in history_file_reader.lines() {
-            let line = line?;
-            // with HISTTIMEFORMAT set, bash writes a "#<epoch>" line before each cmd.
-            if let Some(after) = line.strip_prefix('#')
-                && let Ok(history_file_timestamp) = after.parse::<i64>()
-            {
-                timestamp = history_file_timestamp;
-                continue;
-            }
-
-            let shell_command = line.trim_end_matches([' ', '\t']);
-            if shell_command.trim().is_empty() || shell_command == last {
-                continue;
-            }
-
-            statement.execute(::rusqlite::params![shell_command, "", 0i32, timestamp, ""])?;
-            last = shell_command.to_string();
-            shell_commands_count = shell_commands_count.saturating_add(1);
-        }
-
-        drop(statement);
-        transaction.commit()?;
+        let mut connection = Database::open_connection(Database::path()?)?;
+        Database::import(&mut connection, &entries)?;
         println!(
-            "Imported {shell_commands_count} commands from '{}'",
+            "Imported {} commands from '{}'",
+            entries.len(),
             history_file_path.display()
         );
 
@@ -240,7 +200,46 @@ session = excluded.session",
     }
 }
 
-/// One history row shown in search results
+/// Parses the content of a bash history file into commands and their timestamps
+///
+/// With `HISTTIMEFORMAT` set, bash writes a `#<epoch>` line before each command. Like bash, we
+/// treat all lines between two timestamps as one command if the file starts with a timestamp;
+/// otherwise, every line is its own command. Commands without a timestamp get `default_ts`.
+fn parse_bash_history(content: &str, default_ts: i64) -> Vec<Candidate> {
+    let parse_timestamp = |line: &str| line.strip_prefix('#')?.parse::<i64>().ok();
+    let multiline = content.lines().next().and_then(parse_timestamp).is_some();
+
+    let mut entries: Vec<Candidate> = Vec::new();
+    let mut ts = default_ts;
+    let mut continues = false;
+    for line in content.lines() {
+        if let Some(timestamp) = parse_timestamp(line) {
+            ts = timestamp;
+            continues = false;
+            continue;
+        }
+
+        match entries.last_mut() {
+            Some(entry) if continues => {
+                entry.cmd.push('\n');
+                entry.cmd.push_str(line);
+            }
+            _ => entries.push(Candidate {
+                cmd: line.to_owned(),
+                ts,
+            }),
+        }
+        continues = multiline;
+    }
+
+    for entry in &mut entries {
+        entry.cmd.truncate(entry.cmd.trim_end().len());
+    }
+    entries.retain(|entry| !entry.cmd.is_empty());
+    entries
+}
+
+/// One command and the time of its last use
 struct Candidate {
     /// Command text
     cmd: String,
@@ -280,11 +279,27 @@ impl Database {
         if let Some(parent) = database_path.parent()
             && !parent.exists()
         {
-            fs::create_dir_all(parent)?;
+            let mut directory = fs::DirBuilder::new();
+            directory.recursive(true);
             #[cfg(unix)]
             {
-                use std::os::unix::fs::PermissionsExt as _;
-                let _ = fs::set_permissions(parent, fs::Permissions::from_mode(0o700));
+                use std::os::unix::fs::DirBuilderExt as _;
+                directory.mode(0o700);
+            }
+            directory.create(parent)?;
+        }
+
+        // SQLite derives the permissions of its WAL files from the database file
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
+            let file = fs::OpenOptions::new()
+                .append(true)
+                .create(true)
+                .mode(0o600)
+                .open(&database_path)?;
+            if file.metadata()?.permissions().mode() & 0o077 != 0 {
+                file.set_permissions(fs::Permissions::from_mode(0o600))?;
             }
         }
 
@@ -307,6 +322,62 @@ impl Database {
         )?;
 
         Ok(connection)
+    }
+
+    /// Records one command; a re-run of the same command updates its row
+    fn record(
+        connection: &rusqlite::Connection,
+        command: &str,
+        cwd: &str,
+        exit: i32,
+        ts: i64,
+        session: &str,
+    ) -> Result<()> {
+        connection.execute(
+            "insert into history(cmd, cwd, exit, ts, session) values(?1, ?2, ?3, ?4, ?5)
+            on conflict(cmd) do update set
+            cwd     = excluded.cwd,
+            exit    = excluded.exit,
+            ts      = excluded.ts,
+            session = excluded.session",
+            rusqlite::params![command, cwd, exit, ts, session],
+        )?;
+        Ok(())
+    }
+
+    /// Imports commands in one transaction, keeping the newest timestamp of known commands
+    fn import(connection: &mut rusqlite::Connection, entries: &[Candidate]) -> Result<()> {
+        let transaction = connection.transaction()?;
+        {
+            let mut statement = transaction.prepare(
+                "insert into history(cmd, cwd, exit, ts, session) values(?1, '', 0, ?2, '')
+                on conflict(cmd) do update set ts = max(ts, excluded.ts)",
+            )?;
+            for entry in entries {
+                statement.execute(rusqlite::params![entry.cmd, entry.ts])?;
+            }
+        }
+        transaction.commit()?;
+        Ok(())
+    }
+
+    /// Loads timestamp, exit status and text of the `count` most recently used commands
+    fn load_recent(
+        connection: &rusqlite::Connection,
+        count: u32,
+    ) -> Result<Vec<(i64, i32, String)>> {
+        let mut statement = connection
+            .prepare("select ts, exit, cmd from history order by ts desc, id desc limit ?1")?;
+        let rows = statement.query_map([count], |row| {
+            Ok((
+                row.get::<_, Option<i64>>(0)?.unwrap_or(0),
+                row.get::<_, Option<i32>>(1)?.unwrap_or(0),
+                row.get(2)?,
+            ))
+        })?;
+
+        rows.collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(Into::into)
     }
 
     /// Loads recent history rows for fuzzy search.
@@ -549,8 +620,10 @@ impl Tui {
             text::Span::raw(&app.query),
         ]));
         f.render_widget(prompt, prompt_area);
-        // place cursor after prompt + query
-        let cursor_x = u16::try_from(app.cursor_col.saturating_add(2)).unwrap_or(u16::MAX);
+        // place cursor after prompt + query; wide characters take more than one column
+        let before_cursor: String = app.query.chars().take(app.cursor_col).collect();
+        let cursor_x = text::Span::raw(before_cursor).width().saturating_add(2);
+        let cursor_x = u16::try_from(cursor_x).unwrap_or(u16::MAX);
         f.set_cursor_position((cursor_x, prompt_area.y));
 
         let sel = app.list_state.selected().unwrap_or(0);
@@ -724,9 +797,10 @@ impl Tui {
     /// Runs the alternate-screen search TUI; returns the accepted command if any
     fn run(all: Vec<Candidate>, initial: String) -> io::Result<Option<String>> {
         terminal::enable_raw_mode()?;
+        // from here on, every early return must restore the terminal
+        let _guard = AlternateScreenGuard;
         let mut stdout = io::stderr();
         crossterm::execute!(stdout, terminal::EnterAlternateScreen)?;
-        let _guard = AlternateScreenGuard;
 
         let backend = backend::CrosstermBackend::new(stdout);
         let mut term = ratatui::Terminal::new(backend)?;
@@ -811,18 +885,8 @@ mod tests {
         let dir = scratch_dir();
         let path = dir.join("history.db");
         let conn = Database::open_connection(path).expect("open db");
-        conn.execute(
-            "insert into history(cmd, cwd, exit, ts, session) values(?1, ?2, ?3, ?4, ?5)
-            on conflict(cmd) do update set ts = excluded.ts",
-            rusqlite::params!["echo hi", "/tmp", 0i32, 100i64, ""],
-        )
-        .expect("insert first row");
-        conn.execute(
-            "insert into history(cmd, cwd, exit, ts, session) values(?1, ?2, ?3, ?4, ?5)
-            on conflict(cmd) do update set ts = excluded.ts",
-            rusqlite::params!["echo hi", "/tmp", 0i32, 200i64, ""],
-        )
-        .expect("upsert same cmd");
+        Database::record(&conn, "echo hi", "/tmp", 0, 100, "").expect("insert first row");
+        Database::record(&conn, "echo hi", "/tmp", 1, 200, "").expect("upsert same cmd");
         let ts: i64 = conn
             .query_row("select ts from history where cmd = ?1", ["echo hi"], |r| {
                 r.get(0)
@@ -834,6 +898,80 @@ mod tests {
             .expect("count history rows");
         assert_eq!(n, 1);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn load_recent_orders_by_last_use() {
+        let dir = scratch_dir();
+        let conn = Database::open_connection(dir.join("history.db")).expect("open db");
+        Database::record(&conn, "ls", "/", 0, 10, "").expect("record ls");
+        Database::record(&conn, "pwd", "/", 0, 20, "").expect("record pwd");
+        Database::record(&conn, "ls", "/", 2, 30, "").expect("record ls again");
+        assert_eq!(
+            Database::load_recent(&conn, 50).expect("load recent"),
+            [(30, 2, "ls".to_owned()), (20, 0, "pwd".to_owned())]
+        );
+        assert_eq!(Database::load_recent(&conn, 1).expect("load one").len(), 1);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn open_makes_database_private() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let dir = scratch_dir();
+        let path = dir.join("history.db");
+        let mode = || {
+            let metadata = fs::metadata(&path).expect("read metadata");
+            metadata.permissions().mode() & 0o777
+        };
+        Database::open_connection(path.clone()).expect("create db");
+        assert_eq!(mode(), 0o600);
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).expect("loosen mode");
+        Database::open_connection(path.clone()).expect("reopen db");
+        assert_eq!(mode(), 0o600);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn import_keeps_newest_timestamp() {
+        let dir = scratch_dir();
+        let mut conn = Database::open_connection(dir.join("history.db")).expect("open db");
+        Database::record(&conn, "ls", "/", 0, 20, "").expect("record ls");
+        let entries = parse_bash_history("#10\nls\n#30\npwd\n", 0);
+        Database::import(&mut conn, &entries).expect("import entries");
+        assert_eq!(
+            Database::load_recent(&conn, 50).expect("load recent"),
+            [(30, 0, "pwd".to_owned()), (20, 0, "ls".to_owned())]
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn parse_history_with_and_without_timestamps() {
+        let parse = |content| {
+            parse_bash_history(content, 7)
+                .into_iter()
+                .map(|entry| (entry.cmd, entry.ts))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            parse("ls \n\n# comment\npwd\n"),
+            [
+                ("ls".to_owned(), 7),
+                ("# comment".to_owned(), 7),
+                ("pwd".to_owned(), 7)
+            ]
+        );
+        assert_eq!(
+            parse("#10\nfor i in 1; do\n\n  ls\ndone\n#20\npwd\n"),
+            [
+                ("for i in 1; do\n\n  ls\ndone".to_owned(), 10),
+                ("pwd".to_owned(), 20)
+            ]
+        );
+        assert_eq!(parse(""), []);
     }
 
     #[test]

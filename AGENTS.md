@@ -4,11 +4,16 @@
 
 ## Repository Layout
 
-| Path                 | Purpose                                                           |
-| :------------------- | :---------------------------------------------------------------- |
-| `.devcontainer/`     | [Development Container] with the complete environment             |
-| `.github/`           | GitHub-related content like CI/CD, issues, etc.                   |
-| `src/`               | contains all source code                                          |
+|Path|Purpose|
+|:-|:-|
+|`.devcontainer/`|[Development Container](https://containers.dev/) with the complete environment|
+|`.github/`|GitHub-related content like CI/CD, issues, etc.|
+|`assets/`|Shell integration scripts that are compiled into the binary|
+|`Cargo.toml`|Rust package manifest|
+|`CHANGELOG.md`|Keep a Changelog history|
+|`cspell.config.yaml`|Spell-check configuration|
+|`README.md`|Project description|
+|`src/`|Rust sources|
 
 ## Programming Language
 
@@ -32,15 +37,4 @@ The project also uses [EditorConfig] for general-purpose style-enforcement.
 
 [//]: # (Links)
 
-[Development Container]: https://containers.dev/
 [EditorConfig]: https://editorconfig.org/
-
-|Path|Purpose|
-|:-|:-|
-|`.devcontainer/`|[Development Container](https://containers.dev/) with the complete environment|
-|`.github/`|GitHub-related content like CI/CD, issues, etc.|
-|`Cargo.toml`|Rust package manifest|
-|`CHANGELOG.md`|Keep a Changelog history|
-|`cspell.config.yaml`|Spell-check configuration|
-|`README.md`|Project description|
-|`src/`|Rust sources|

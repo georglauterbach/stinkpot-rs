@@ -8,12 +8,14 @@ repository = "https://github.com/georglauterbach/stinkpot-rs"
 license = "MIT"
 publish = false
 
+[[bin]]
+name = "stinkpot"
+path = "src/main.rs"
+
 [dependencies]
 clap = { version = "4.6", default-features = true, features = [
   "cargo",
   "derive",
-  "env",
-  "string",
 ] }
 crossterm = { version = "0.29", default-features = false, features = ["events"] }
 nucleo-matcher = { version = "0.3", default-features = false, features = [
