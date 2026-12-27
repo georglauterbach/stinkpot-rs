@@ -7,6 +7,7 @@ ignoreWords:
   - casefold
   - codegen
   - edwinhuish
+  - epochseconds
   - histfile
   - histtimeformat
   - oppi

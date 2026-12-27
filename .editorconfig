@@ -27,3 +27,11 @@ shellcheck.disable=SC2310,SC2312
 indent_size              = 4
 tab_width                = 4
 max_line_length          = 100
+
+[*.sh]
+shell_variant            = bash
+binary_next_line         = true
+switch_case_indent       = true
+space_redirects          = false
+keep_padding             = false
+function_next_line       = false
