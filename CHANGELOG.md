@@ -8,6 +8,9 @@ All notable changes to this project will be documented in this file. The format 
 >
 > Changes listed in this section have not been published yet!
 
+- **Updated**
+  - updated project template
+
 ## [0.3.1](https://github.com/georglauterbach/stinkpot-rs/releases/tag/v0.3.1)
 
 - **Fixed**
