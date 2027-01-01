@@ -13,7 +13,7 @@ name = "stinkpot"
 path = "src/main.rs"
 
 [dependencies]
-clap = { version = "4.6", default-features = true, features = [
+clap = { version = "4.6.10", default-features = true, features = [
   "cargo",
   "derive",
 ] }
@@ -24,7 +24,7 @@ nucleo-matcher = { version = "0.3", default-features = false, features = [
 ] }
 ratatui = { version = "0.30", default-features = false, features = ["crossterm"] }
 rusqlite = { version = "0.43", default-features = true, features = ["bundled"] }
-thiserror = { version = "2.0", default-features = false }
+thiserror = { version = "2.0.24", default-features = false }
 
 [profile.release]
 lto = "thin"
